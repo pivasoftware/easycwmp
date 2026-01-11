@@ -1,10 +1,12 @@
 #!/bin/sh
 # Copyright (C) 2015 PIVA Software <www.pivasoftware.com>
-# 	Author: Anis Ellouze <anis.ellouze@pivasoftware.com>
-
-#common_execute_method_param "$parameter" "$permission" "$get_cmd" "$set_cmd" "xsd:$type" "$forcedinform"
-#  $forcedinform should be set to 1 if the parameter is included in the inform message otherwise empty
-#  Default of $type = string
+# Author: Anis Ellouze <anis.ellouze@pivasoftware.com>
+#
+# Reworked by AVXAV: Fix TR-181 Device.IP.Interface table:
+# - Enumerate only active (UP+AVAILABLE) L3 interfaces from netifd (ubus)
+# - Name matches ifconfig (l3_device: br-lan/ccinet0/lo)
+# - Correct InterfaceNumberOfEntries and IPv4AddressNumberOfEntries
+# - Fix network.device status call for Stats
 
 #############################
 #   Entry point functions   #
@@ -16,59 +18,127 @@ entry_execute_method_list="$entry_execute_method_list entry_execute_method_root_
 entry_execute_method_root_IP() {
 	case "$1" in ""|"$DMROOT."|"$DMROOT.IP."*)
 		common_execute_method_obj "$DMROOT.IP." "0"
+		# TR-181: number of entries in Interface table
+		common_execute_method_param "$DMROOT.IP.InterfaceNumberOfEntries" "0" "ip_get_active_iface_count" "" "xsd:unsignedInt"
+		# Interface table
 		common_execute_method_obj "$DMROOT.IP.Interface." "1" "add_ip_iface" "" "ip_device_browse_instances $1"
+		# Diagnostics
 		common_execute_method_obj "$DMROOT.IP.Diagnostics." "0"
 		common_execute_method_obj "$DMROOT.IP.Diagnostics.IPPing." "0" "" "" "entry_execute_method_root_IPPingDiagnostics"
 		return 0
 		;;
 	esac
-	return $E_INVALID_PARAMETER_NAME;
+	return $E_INVALID_PARAMETER_NAME
 }
 
 sub_entry_ip_interface() {
 	local j="$2"
 	local ip_int="$3"
+
 	case_param "$1" belongto "$DMROOT.IP.Interface.$j." && {
+
 		common_execute_method_obj "$DMROOT.IP.Interface.$j." "1" "" "del_ip_iface $ip_int"
-		common_execute_method_param  "$DMROOT.IP.Interface.$j.Enable" "0" "ip_iface_get_ip_enable" "" "xsd:boolean"
-		common_execute_method_param  "$DMROOT.IP.Interface.$j.Name" "0" "ip_get_iface_name $ip_int"
-		common_execute_method_param  "$DMROOT.IP.Interface.$j.Type" "0" "ip_iface_get_ip_type $ip_int"
-		common_execute_method_param  "$DMROOT.IP.Interface.$j.IPv4AddressNumberOfEntries" "0" "echo 1" "" "xsd:unsignedInt"
+
+		common_execute_method_param "$DMROOT.IP.Interface.$j.Enable" "0" "ip_iface_get_ip_enable $ip_int" "" "xsd:boolean"
+		common_execute_method_param "$DMROOT.IP.Interface.$j.Status" "0" "ip_iface_get_status $ip_int"
+		common_execute_method_param "$DMROOT.IP.Interface.$j.Name"   "0" "ip_get_iface_name $ip_int"
+		common_execute_method_param "$DMROOT.IP.Interface.$j.Type"   "0" "ip_iface_get_ip_type $ip_int"
+
+		common_execute_method_param "$DMROOT.IP.Interface.$j.IPv4AddressNumberOfEntries" "0" "ip_iface_get_ipv4addr_count $ip_int" "" "xsd:unsignedInt"
+
+		# IPv4Address table (only creates instance when count>0)
 		common_execute_method_obj "$DMROOT.IP.Interface.$j.IPv4Address." "1" "" "" "ipv4_browse_instances $j $ip_int"
+
+		# Stats
 		common_execute_method_obj "$DMROOT.IP.Interface.$j.Stats." "0" "" "" "ip_browse_stat $j $ip_int"
 		return 0
 	}
-	return $E_INVALID_PARAMETER_NAME;		
+	return $E_INVALID_PARAMETER_NAME
 }
 
 sub_entry_ipv4_interface() {
 	local j="$1"
 	local ip_int="$2"
+
 	case_param "$1" belongto "$DMROOT.IP.Interface.$j.IPv4Address.1." && {
-		common_execute_method_param  "$DMROOT.IP.Interface.$j.IPv4Address.1.IPAddress" "1" "ipv4address_iface_get_ip_adress $ip_int" "ipv4address_iface_set_ip_adress $ip_int"
-		common_execute_method_param  "$DMROOT.IP.Interface.$j.IPv4Address.1.AddressingType" "0" "ipv4address_iface_get_type_adress $ip_int"
-		common_execute_method_param  "$DMROOT.IP.Interface.$j.IPv4Address.1.Enable" "0" "echo 1" "" "xsd:boolean"
-		common_execute_method_param "$DMROOT.IP.Interface.$j.IPv4Address.1.SubnetMask" "0" "get_net_mask $ip_int"
+		common_execute_method_param "$DMROOT.IP.Interface.$j.IPv4Address.1.IPAddress"       "1" "ipv4address_iface_get_ip_adress $ip_int" "ipv4address_iface_set_ip_adress $ip_int"
+		common_execute_method_param "$DMROOT.IP.Interface.$j.IPv4Address.1.AddressingType" "0" "ipv4address_iface_get_type_adress $ip_int"
+		common_execute_method_param "$DMROOT.IP.Interface.$j.IPv4Address.1.Enable"         "0" "echo 1" "" "xsd:boolean"
+		common_execute_method_param "$DMROOT.IP.Interface.$j.IPv4Address.1.SubnetMask"     "0" "get_net_mask $ip_int"
 		return 0
 	}
-	return $E_INVALID_PARAMETER_NAME;
+	return $E_INVALID_PARAMETER_NAME
 }
 
 sub_entry_ip_stat() {
 	local j="$1"
 	local ip_int="$2"
+
 	case_param "$1" belongto "$DMROOT.IP.Interface.$j.Stats." && {
-		common_execute_method_param "$DMROOT.IP.Interface.$j.Stats.BytesSent" "0" "get_tx_byte_stats" "" "xsd:unsignedInt"
-		common_execute_method_param "$DMROOT.IP.Interface.$j.Stats.BytesReceived" "0" "get_rx_byte_stats" "" "xsd:unsignedInt"
-		common_execute_method_param "$DMROOT.IP.Interface.$j.Stats.PacketsSent" "0" "get_tx_packet_stats" "" "xsd:unsignedInt"
-		common_execute_method_param "$DMROOT.IP.Interface.$j.Stats.PacketsReceived" "0" "get_rx_packet_stats" "" "xsd:unsignedInt"
-		common_execute_method_param "$DMROOT.IP.Interface.$j.Stats.ErrorsSent" "0" "get_tx_error_stats" "" "xsd:unsignedInt"
-		common_execute_method_param "$DMROOT.IP.Interface.$j.Stats.ErrorsReceived" "0" "get_rx_error_stats" "" "xsd:unsignedInt"
-		common_execute_method_param "$DMROOT.IP.Interface.$j.Stats.DiscardPacketsSent" "0" "get_tx_discard_stats" "" "xsd:unsignedInt"
+		common_execute_method_param "$DMROOT.IP.Interface.$j.Stats.BytesSent"            "0" "get_tx_byte_stats" "" "xsd:unsignedInt"
+		common_execute_method_param "$DMROOT.IP.Interface.$j.Stats.BytesReceived"        "0" "get_rx_byte_stats" "" "xsd:unsignedInt"
+		common_execute_method_param "$DMROOT.IP.Interface.$j.Stats.PacketsSent"          "0" "get_tx_packet_stats" "" "xsd:unsignedInt"
+		common_execute_method_param "$DMROOT.IP.Interface.$j.Stats.PacketsReceived"      "0" "get_rx_packet_stats" "" "xsd:unsignedInt"
+		common_execute_method_param "$DMROOT.IP.Interface.$j.Stats.ErrorsSent"           "0" "get_tx_error_stats" "" "xsd:unsignedInt"
+		common_execute_method_param "$DMROOT.IP.Interface.$j.Stats.ErrorsReceived"       "0" "get_rx_error_stats" "" "xsd:unsignedInt"
+		common_execute_method_param "$DMROOT.IP.Interface.$j.Stats.DiscardPacketsSent"   "0" "get_tx_discard_stats" "" "xsd:unsignedInt"
 		common_execute_method_param "$DMROOT.IP.Interface.$j.Stats.DiscardPacketsReceived" "0" "get_rx_discard_stats" "" "xsd:unsignedInt"
 		return 0
 	}
-	return $E_INVALID_PARAMETER_NAME;
+	return $E_INVALID_PARAMETER_NAME
+}
+
+#######################################
+#     Helpers (netifd / ubus)         #
+#######################################
+
+# List logical netifd interfaces that are UP and AVAILABLE
+ip_get_active_netifd_list() {
+	ubus call network.interface dump 2>/dev/null \
+	| jsonfilter -e '@.interface[@.up=true && @.available=true].interface' 2>/dev/null
+}
+
+# Return 1 if interface has at least one IPv4 or IPv6 address (L3 active), else 0
+ip_iface_has_l3_ip() {
+	local ifname="$1"
+	local v4 v6
+	v4="$(ubus call network.interface."$ifname" status 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)"
+	v6="$(ubus call network.interface."$ifname" status 2>/dev/null | jsonfilter -e '@["ipv6-address"][0].address' 2>/dev/null)"
+	[ -n "$v4" ] || [ -n "$v6" ]
+}
+
+# Return l3_device (preferred) or device from ubus status
+ip_get_l3_device() {
+	local ifname="$1"
+	local l3 dev
+	l3="$(ubus call network.interface."$ifname" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)"
+	[ -n "$l3" ] && { echo "$l3"; return 0; }
+	dev="$(ubus call network.interface."$ifname" status 2>/dev/null | jsonfilter -e '@.device' 2>/dev/null)"
+	[ -n "$dev" ] && { echo "$dev"; return 0; }
+	echo ""
+	return 1
+}
+
+# Active L3 interfaces list (deduplicated by l3_device)
+ip_get_active_l3_list() {
+	local ifname l3 seen=""
+	for ifname in $(ip_get_active_netifd_list); do
+		ip_iface_has_l3_ip "$ifname" || continue
+		l3="$(ip_get_l3_device "$ifname")"
+		[ -n "$l3" ] || continue
+		case " $seen " in
+			*" $l3 "*) continue ;;
+		esac
+		seen="$seen $l3"
+		echo "$ifname"
+	done
+}
+
+ip_get_active_iface_count() {
+	# Count active L3 interfaces (lan/wan0/loopback in your case)
+	local n
+	n="$(ip_get_active_l3_list | wc -w | awk '{print $1}')"
+	echo "${n:-0}"
 }
 
 #######################################
@@ -76,39 +146,68 @@ sub_entry_ip_stat() {
 #######################################
 
 ip_get_max_instance() {
-	local max=`$UCI_SHOW network | grep "ip_int_instance" | cut -d'=' -f2 | sed 's/[^0-9]*//g' | sort -nru | head -1`
-	echo ${max:-0}
+	local max
+	max="$($UCI_SHOW network | grep "ip_int_instance" | cut -d'=' -f2 | sed 's/[^0-9]*//g' | sort -nru | head -1)"
+	echo "${max:-0}"
 }
 
 ip_device_update_instance() {
 	local ip_int="$1"
-	local instance=`$UCI_GET $1.ip_int_instance`
+	local instance
+	instance="$($UCI_GET "$1".ip_int_instance 2>/dev/null)"
+
 	if [ -z "$instance" ]; then
-		instance=`ip_get_max_instance`
-		$UCI_SET $1.ip_int_instance=$((++instance))
+		instance="$(ip_get_max_instance)"
+		$UCI_SET "$1".ip_int_instance=$((instance + 1))
 		$UCI_COMMIT
+		echo $((instance + 1))
+		return 0
 	fi
-	echo $instance
+
+	echo "$instance"
 }
 
+# IMPORTANT FIX:
+# Browse only ACTIVE interfaces based on ubus runtime (not all UCI sections)
 ip_device_browse_instances() {
-	local ip_int ip_ints=`$UCI_SHOW network |grep interface | cut -d "=" -f 1`
-	for ip_int in $ip_ints; do
-		local type=`$UCI_GET $ip_int.type`
-		if [ "$type" != "alias" ]; then
-			local j=`ip_device_update_instance $ip_int`
-			sub_entry_ip_interface  "$1" "$j" "$ip_int"
-		fi
+	local dmreq="$1"
+	local ifname ip_int type j l3 seen_l3=""
+
+	for ifname in $(ip_get_active_l3_list); do
+
+		# Only include if this interface exists in UCI (network.<ifname>)
+		ip_int="network.$ifname"
+		$UCI_SHOW "$ip_int" >/dev/null 2>&1 || continue
+
+		type="$($UCI_GET "$ip_int".type 2>/dev/null)"
+		[ "$type" = "alias" ] && continue
+
+		# Deduplicate by l3_device (avoid duplicates like wan0/wan60 if misconfigured)
+		l3="$(ip_get_l3_device "$ifname")"
+		[ -n "$l3" ] || continue
+		case " $seen_l3 " in
+			*" $l3 "*) continue ;;
+		esac
+		seen_l3="$seen_l3 $l3"
+
+		j="$(ip_device_update_instance "$ip_int")"
+		sub_entry_ip_interface "$dmreq" "$j" "$ip_int"
 	done
 }
 
 ipv4_browse_instances() {
-	sub_entry_ipv4_interface $1 $2
+	# Create IPv4Address.1 only if interface has IPv4 address
+	local j="$1"
+	local ip_int="$2"
+	local c
+	c="$(ip_iface_get_ipv4addr_count "$ip_int")"
+	[ "${c:-0}" -gt 0 ] || return 0
+	sub_entry_ipv4_interface "$j" "$ip_int"
 }
 
-ip_browse_stat(){
-	get_stat $2
-	sub_entry_ip_stat $1 $2
+ip_browse_stat() {
+	get_stat "$2"
+	sub_entry_ip_stat "$1" "$2"
 }
 
 #######################################
@@ -116,17 +215,18 @@ ip_browse_stat(){
 #######################################
 
 add_ip_iface() {
-	local instance=`ip_get_max_instance`
-	$UCI_SET  network.ip_interface_$instance=interface
-	$UCI_SET  network.ip_interface_$instance.proto=dhcp
-	$UCI_SET  network.ip_interface_$instance.ip_int_instance=$((++instance))
+	local instance
+	instance="$(ip_get_max_instance)"
+	$UCI_SET network.ip_interface_"$instance"=interface
+	$UCI_SET network.ip_interface_"$instance".proto=dhcp
+	$UCI_SET network.ip_interface_"$instance".ip_int_instance=$((instance + 1))
 	$UCI_COMMIT
-	echo $instance
+	echo $((instance + 1))
 }
 
 del_ip_iface() {
 	local iface="$1"
-	$UCI_DELETE $iface
+	$UCI_DELETE "$iface"
 	$UCI_COMMIT
 	return 0
 }
@@ -135,52 +235,73 @@ del_ip_iface() {
 #   GET & SET Values                  #
 #######################################
 
+# TR-181 Name: should match OS interface name (ifconfig): br-lan, ccinet0, lo
 ip_get_iface_name() {
-	local interface=`echo $1 |cut -d "." -f 2`
-	echo $interface
+	local section
+	section="$(echo "$1" | cut -d "." -f 2)"
+	ip_get_l3_device "$section" || echo "$section"
 }
 
+# Enable: active interfaces only -> 1
 ip_iface_get_ip_enable() {
 	echo "1"
 }
 
+# Status: Up for active interfaces
+ip_iface_get_status() {
+	echo "Up"
+}
+
 ip_iface_get_ip_type() {
-	local name=`ip_get_iface_name $1`
-	if [ "$name" == "loopback" ]; then
+	local section
+	section="$(echo "$1" | cut -d "." -f 2)"
+	if [ "$section" = "loopback" ]; then
 		echo "Loopback"
 	else
 		echo "Normal"
 	fi
 }
 
+# Count IPv4 addresses from ubus (real count)
+ip_iface_get_ipv4addr_count() {
+	local section count
+	section="$(echo "$1" | cut -d "." -f 2)"
+	count="$(ubus call network.interface."$section" status 2>/dev/null \
+		| jsonfilter -e '@["ipv4-address"][*].address' 2>/dev/null \
+		| wc -l | awk '{print $1}')"
+	echo "${count:-0}"
+}
+
 ipv4address_iface_get_ip_adress() {
-	local name=$(echo $1 |cut -d "." -f 2)
-	local address=""
-	local res
-	res=`ubus call network.interface.$name status`
-	if [ "$?" = 0 ]; then
+	local section address res
+	section="$(echo "$1" | cut -d "." -f 2)"
+
+	res="$(ubus call network.interface."$section" status 2>/dev/null)"
+	if [ "$?" = 0 ] && [ -n "$res" ]; then
 		json_init
-		json_load "$res" >/dev/null
-		json_select "ipv4-address" >/dev/null
+		json_load "$res" >/dev/null 2>&1 || true
+		json_select "ipv4-address" >/dev/null 2>&1 || true
 		if [ "$?" = 0 ]; then
-			json_select 1 >/dev/null
-			json_get_var address address >/dev/null
-			echo "$address"
-			return
+			json_select 1 >/dev/null 2>&1 || true
+			json_get_var address address >/dev/null 2>&1 || true
+			[ -n "$address" ] && { echo "$address"; return 0; }
 		fi
 	fi
-	$UCI_GET $1.ipaddr
+
+	# Fallback to UCI
+	$UCI_GET "$1".ipaddr 2>/dev/null
 }
 
 ipv4address_iface_set_ip_adress() {
-	$UCI_SET $1.ipaddr="$2"
-	$UCI_SET $1.proto="static"
+	$UCI_SET "$1".ipaddr="$2"
+	$UCI_SET "$1".proto="static"
 	return 0
 }
 
 ipv4address_iface_get_type_adress() {
-	local val=`$UCI_GET $1.proto`
-	case $val in
+	local val
+	val="$($UCI_GET "$1".proto 2>/dev/null)"
+	case "$val" in
 		dhcp*|ppp*)
 			echo "DHCP"
 			;;
@@ -191,23 +312,26 @@ ipv4address_iface_get_type_adress() {
 }
 
 get_net_mask() {
-	local name=$(echo $1 |cut -d "." -f 2)
-	local mask=""
-	local res
-	res=`ubus call network.interface.$name status`
-	if [ "$?" = 0 ]; then
+	local section mask res
+	section="$(echo "$1" | cut -d "." -f 2)"
+
+	res="$(ubus call network.interface."$section" status 2>/dev/null)"
+	if [ "$?" = 0 ] && [ -n "$res" ]; then
 		json_init
-		json_load "$res" >/dev/null
-		json_select "ipv4-address" >/dev/null
+		json_load "$res" >/dev/null 2>&1 || true
+		json_select "ipv4-address" >/dev/null 2>&1 || true
 		if [ "$?" = 0 ]; then
-			json_select 1 >/dev/null
-			json_get_var mask mask >/dev/null
-			mask=`cdr2mask $mask` 
-			echo "$mask"
-			return
+			json_select 1 >/dev/null 2>&1 || true
+			json_get_var mask mask >/dev/null 2>&1 || true
+			if [ -n "$mask" ]; then
+				mask="$(cdr2mask "$mask")"
+				echo "$mask"
+				return 0
+			fi
 		fi
 	fi
-	$UCI_GET $1.netmask
+
+	$UCI_GET "$1".netmask 2>/dev/null
 }
 
 #######################################
@@ -215,55 +339,34 @@ get_net_mask() {
 #######################################
 
 get_stat() {
-	local name=$(echo $1 |cut -d "." -f 2)
-	local dev=""
-	local res=`ubus call network.interface.$name status`
-	if [ "$?" != 0 ]; then
-		return
-	fi
+	local section dev res devres
+
+	# Reset defaults
+	tx_dropped=0; rx_bytes=0; tx_errors=0; rx_packets=0; rx_dropped=0; tx_packets=0; rx_errors=0; tx_bytes=0
+
+	section="$(echo "$1" | cut -d "." -f 2)"
+
+	# Prefer L3 device for stats
+	dev="$(ip_get_l3_device "$section")"
+	[ -n "$dev" ] || return 0
+
+	# Correct ubus call for a specific device
+	devres="$(ubus call network.device status "{\"name\":\"$dev\"}" 2>/dev/null)"
+	[ "$?" = 0 ] || return 0
+	[ -n "$devres" ] || return 0
+
 	json_init
-	json_load "$res" &> /dev/null
-	if [ "$?" != 0 ]; then
-		return
-	fi
-	json_get_var dev device
-	res=`ubus call network.device status`
-	json_init
-	json_load "$res" &> /dev/null
-	json_select "$dev" &> /dev/null
-	json_select statistics &> /dev/null  
-	json_get_vars tx_dropped rx_bytes tx_errors rx_packets rx_dropped tx_packets rx_errors tx_bytes
+	json_load "$devres" >/dev/null 2>&1 || return 0
+	json_select statistics >/dev/null 2>&1 || return 0
+	json_get_vars tx_dropped rx_bytes tx_errors rx_packets rx_dropped tx_packets rx_errors tx_bytes >/dev/null 2>&1
 }
 
-get_tx_byte_stats() {
-	echo ${tx_bytes:-0}
-}
-
-get_rx_byte_stats() {
-	echo ${rx_bytes:-0}
-}
-
-get_rx_packet_stats() {
-	echo ${rx_packets:-0}
-}
-
-get_tx_packet_stats() {
-	echo ${tx_packets:-0}
-}
-
-get_rx_error_stats() {
-	echo ${rx_errors:-0}
-}
-
-get_tx_error_stats() {
-	echo ${tx_errors:-0}
-}
-
-
-get_rx_discard_stats() {
-	echo ${rx_dropped:-0}
-}
-
-get_tx_discard_stats() {
-	echo ${tx_dropped:-0}
-}
+get_tx_byte_stats()    { echo "${tx_bytes:-0}"; }
+get_rx_byte_stats()    { echo "${rx_bytes:-0}"; }
+get_rx_packet_stats()  { echo "${rx_packets:-0}"; }
+get_tx_packet_stats()  { echo "${tx_packets:-0}"; }
+get_rx_error_stats()   { echo "${rx_errors:-0}"; }
+get_tx_error_stats()   { echo "${tx_errors:-0}"; }
+get_rx_discard_stats() { echo "${rx_dropped:-0}"; }
+get_tx_discard_stats() { echo "${tx_dropped:-0}"; }
+#######################################
